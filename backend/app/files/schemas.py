@@ -13,6 +13,7 @@ class FileOut(BaseModel):
 
 class FolderCreate(BaseModel):
     name: str
+    parent_id: int | None 
 
     class Config:
         from_attributes = True

@@ -13,14 +13,6 @@ from app.files.schemas import FileOut
 STORAGE_DIR = Path(settings.storage_dir)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
-def _safe_path(relative: str) -> Path:
-    base = STORAGE_DIR.resolve()
-    path = (base / relative).resolve()
-    if not path.is_relative_to(base):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Caminho inválido")
-    return path
-
-
 def save_upload(db: Session, folder_id: int | None, upload: UploadFile) -> File:
 
     storage_filename = f"{uuid.uuid4().hex}"
@@ -49,16 +41,27 @@ def save_upload(db: Session, folder_id: int | None, upload: UploadFile) -> File:
     db.refresh(file_record)
     return file_record
 
-def list_files(db: Session, folder_path: str) -> list[FileOut]:
-    # preciso mexer no esquema de pastas pra ter pastas dentro de pastas
-    last_folder = Path(folder_path).name
-    stmt = select(Folder).where(last_folder == Folder.name)
-    result = db.execute(stmt).scalar_one_or_none()
-    stmt = select(File).where(File.folder_id == result.id)
+def list_files(db: Session, folder_id: int | None = None) -> list[FileOut]:
+    if folder_id is not None:
+        stmt_folder = select(Folder).where(Folder.id == folder_id)
+        folder = db.execute(stmt_folder).scalar()
+        if not folder:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pasta nao encontrada")
+    stmt = select(File).where(File.folder_id == folder_id)
     files = db.execute(stmt).scalars().all()
     return files
 
 def create_folder(db: Session, folder_name: str, parent_id: int | None = None) -> Folder:
+
+    if "\\" in folder_name or "/" in folder_name or not folder_name.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nome invalido de pasta") 
+    
+
+    if parent_id is not None:
+        result = db.execute(select(Folder).where(Folder.id == parent_id)).scalar()
+        if not result:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pasta pai não encontrada")
+
     stmt = select(Folder).where(and_(
         Folder.name == folder_name,
         Folder.parent_id == parent_id
@@ -66,7 +69,6 @@ def create_folder(db: Session, folder_name: str, parent_id: int | None = None) -
     result = db.execute(stmt).scalar_one_or_none()
     if result == None:
         print('Nao tem pasta com esse nome e com esse pai')
-        path = _safe_path(folder_name)
         folder_record = Folder(
             name = folder_name,
             parent_id = parent_id

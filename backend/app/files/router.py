@@ -11,13 +11,13 @@ router = APIRouter()
 def upload_file(folder_id: int | None = None, upload: UploadFile = FastAPIFile(...), db: Session = Depends(get_db)):
     return service.save_upload(db=db, folder_id=folder_id, upload=upload)
 
-@router.get("/")
-def list_files(folder_path: str | None = None, db: Session = Depends(get_db)):
-    return service.list_files(db, folder_path)
+@router.get("/", response_model=list[FileOut])
+def list_files(folder_id: int | None = None, db: Session = Depends(get_db)):
+    return service.list_files(db, folder_id)
 
 @router.post('/folder', status_code=status.HTTP_201_CREATED, response_model=FolderOut)
 def create_folder(body: FolderCreate, db: Session = Depends(get_db)):
-    result = service.create_folder(db, body.name)
+    result = service.create_folder(db, body.name, body.parent_id)
     if result is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="já existe uma pasta com esse nome")
     return result
