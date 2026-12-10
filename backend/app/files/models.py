@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, UniqueConstraint
 from datetime import datetime, timezone
 from app.database import Base
 
@@ -17,6 +17,11 @@ class Folder(Base):
     __tablename__ = "folders"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String, nullable=False, unique=False)
     size_bytes = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    parent_id = Column(Integer, ForeignKey("folders.id", name="fk_folder_parent"), nullable=True, unique=False)
+
+    __table_args__ = (
+        UniqueConstraint("parent_id", "name", name="unique_name_parent", postgresql_nulls_not_distinct=True),
+)
