@@ -25,3 +25,15 @@ def create_folder(body: FolderCreate, db: Session = Depends(get_db)):
 @router.get('/folder', response_model=list[FolderOut])
 def list_folders(parent_id: int | None = None, db: Session = Depends(get_db)):
     return service.list_folders(db, parent_id)
+
+@router.delete('/folder/{folder_id}', status_code=status.HTTP_204_NO_CONTENT)
+def delete_folder(folder_id: int, db: Session = Depends(get_db)):
+    service.delete_folder(db, folder_id)
+
+@router.delete('/{file_id}', status_code=status.HTTP_204_NO_CONTENT)
+def delete_file(file_id: int, db: Session = Depends(get_db)):
+    service.delete_file(db, file_id)
+
+@router.get('/{file_id}/download')
+def download_file(file_id: int, db: Session = Depends(get_db)):
+    return service.download_file(db, file_id)

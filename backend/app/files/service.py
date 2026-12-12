@@ -4,6 +4,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 from fastapi import UploadFile, HTTPException, status
 from sqlalchemy import select, and_
+from fastapi.responses import FileResponse
 
 
 from app.config import settings
@@ -86,5 +87,45 @@ def create_folder(db: Session, folder_name: str, parent_id: int | None = None) -
         print('tem pasta com esse nome')
         return None
 
+def delete_folder(db: Session, folder_id: int):
+    folder = _get_folder_or_404(folder_id, db)
+    
+
+    arvore = (
+        select(Folder.id)
+        .where(Folder.id == folder_id)         
+        .cte("arvore", recursive=True)
+    )
+    arvore = arvore.union_all(
+        select(Folder.id)
+        .where(Folder.parent_id == arvore.c.id) 
+    )
+
+    stmt = select(File.storage_filename).where(File.folder_id.in_(select(arvore.c.id)))
+    storage_filenames = db.execute(stmt).scalars().all()
+
+    db.delete(folder)
+    db.commit()
+    
+    for storage_filename in storage_filenames:
+        (STORAGE_DIR / storage_filename).unlink(missing_ok=True)
 
 
+def delete_file(db: Session, file_id: int):
+    file = db.get(File, file_id)
+    if not file:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Arquivo nao encontrado")
+    db.delete(file)
+    db.commit()
+    (STORAGE_DIR / file.storage_filename).unlink(missing_ok=True)
+
+def download_file(db: Session, file_id: int):
+    file = db.get(File, file_id)
+    if not file:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Arquivo nao encontrado")
+
+    return FileResponse(
+        path = STORAGE_DIR / file.storage_filename,
+        filename = file.original_filename,
+        media_type = file.content_type,
+    )
