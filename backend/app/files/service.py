@@ -13,15 +13,18 @@ from app.files.schemas import FileOut
 STORAGE_DIR = Path(settings.storage_dir)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
+def _get_folder_or_404(folder_id: int, db: Session):
+    result = db.get(Folder, folder_id)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pasta nao encontrada")
+    return result
+
 def save_upload(db: Session, folder_id: int | None, upload: UploadFile) -> File:
 
-    storage_filename = f"{uuid.uuid4().hex}"
+    storage_filename = uuid.uuid4().hex
 
     if folder_id is not None:
-        stmt = select(Folder).where(Folder.id == folder_id)
-        folder_result = db.execute(stmt).scalar_one_or_none()
-        if not folder_result:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pasta nao encontrada")
+        _get_folder_or_404(folder_id, db)
 
     destination = STORAGE_DIR / storage_filename
 
@@ -41,12 +44,16 @@ def save_upload(db: Session, folder_id: int | None, upload: UploadFile) -> File:
     db.refresh(file_record)
     return file_record
 
+def list_folders(db: Session, parent_id: int | None = None) -> list[Folder]:
+    if parent_id is not None:
+        _get_folder_or_404(parent_id, db)
+    stmt = select(Folder).where(parent_id == Folder.parent_id)
+    folders = db.execute(stmt).scalars().all()
+    return folders
+
 def list_files(db: Session, folder_id: int | None = None) -> list[FileOut]:
     if folder_id is not None:
-        stmt_folder = select(Folder).where(Folder.id == folder_id)
-        folder = db.execute(stmt_folder).scalar()
-        if not folder:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pasta nao encontrada")
+        _get_folder_or_404(folder_id, db)
     stmt = select(File).where(File.folder_id == folder_id)
     files = db.execute(stmt).scalars().all()
     return files
@@ -58,24 +65,19 @@ def create_folder(db: Session, folder_name: str, parent_id: int | None = None) -
     
 
     if parent_id is not None:
-        result = db.execute(select(Folder).where(Folder.id == parent_id)).scalar()
-        if not result:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pasta pai não encontrada")
+        _get_folder_or_404(parent_id, db)
 
     stmt = select(Folder).where(and_(
         Folder.name == folder_name,
         Folder.parent_id == parent_id
     ))
     result = db.execute(stmt).scalar_one_or_none()
-    if result == None:
+    if result is None:
         print('Nao tem pasta com esse nome e com esse pai')
         folder_record = Folder(
             name = folder_name,
             parent_id = parent_id
         )
-
-        # path.mkdir(parents=True, exist_ok=True)
-
         db.add(folder_record)
         db.commit()
         db.refresh(folder_record)

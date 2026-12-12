@@ -21,3 +21,7 @@ def create_folder(body: FolderCreate, db: Session = Depends(get_db)):
     if result is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="já existe uma pasta com esse nome")
     return result
+
+@router.get('/folder', response_model=list[FolderOut])
+def list_folders(parent_id: int | None = None, db: Session = Depends(get_db)):
+    return service.list_folders(db, parent_id)
