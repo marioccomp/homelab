@@ -11,31 +11,31 @@ router = APIRouter()
 
 @router.post("/", response_model=FileOut)
 def upload_file(folder_id: int | None = None, upload: UploadFile = FastAPIFile(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return service.save_upload(db=db, folder_id=folder_id, upload=upload)
+    return service.save_upload(db=db, user=user, folder_id=folder_id, upload=upload)
 
 @router.get("/", response_model=list[FileOut])
 def list_files(folder_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return service.list_files(db, folder_id)
+    return service.list_files(db, user, folder_id)
 
 @router.post('/folder', status_code=status.HTTP_201_CREATED, response_model=FolderOut)
 def create_folder(body: FolderCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    result = service.create_folder(db, body.name, body.parent_id)
+    result = service.create_folder(db, user, body.name, body.parent_id)
     if result is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="já existe uma pasta com esse nome")
     return result
 
 @router.get('/folder', response_model=list[FolderOut])
 def list_folders(parent_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return service.list_folders(db, parent_id)
+    return service.list_folders(db, user, parent_id)
 
 @router.delete('/folder/{folder_id}', status_code=status.HTTP_204_NO_CONTENT)
 def delete_folder(folder_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    service.delete_folder(db, folder_id)
+    service.delete_folder(db, user, folder_id)
 
 @router.delete('/{file_id}', status_code=status.HTTP_204_NO_CONTENT)
 def delete_file(file_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    service.delete_file(db, file_id)
+    service.delete_file(db, user, file_id)
 
 @router.get('/{file_id}/download')
 def download_file(file_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return service.download_file(db, file_id)
+    return service.download_file(db, user, file_id)
