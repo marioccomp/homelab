@@ -3,8 +3,8 @@ fastapi[standard]
 SQLAlchemy
 Alembic
 pydantic-settings
+PyJWT
+pwdlib[argon2]
+email-validator
 
-passlib[bcrypt]
-
-python-jose[cryptography]
 
