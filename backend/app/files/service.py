@@ -2,7 +2,7 @@ import uuid
 import shutil
 from pathlib import Path
 from fastapi import UploadFile, HTTPException, status
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, literal
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from app.auth.models import User
@@ -10,7 +10,7 @@ from typing import TypeVar
 
 from app.config import settings
 from app.files.models import File, Folder
-from app.files.schemas import FileOut
+from app.files.schemas import FileOut, FileMetadata
 
 Model = TypeVar("Model", File, Folder)
 
@@ -27,7 +27,29 @@ def _check_user_permission(db: Session, user: User, model_id, model: type[Model]
     result = db.get(model, model_id)
     if result.owner_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Não encontrado")
-      
+
+def _folder_path(db, folder_id) -> str:
+
+    if folder_id is None:
+        return '/'
+
+    arvore = (
+        select(Folder.id, Folder.parent_id, Folder.name, literal(0).label("depth"))
+        .where(Folder.id == folder_id)
+        .cte("arvore", recursive=True)
+    )
+    arvore = arvore.union_all(
+        select(Folder.id, Folder.parent_id, Folder.name, (arvore.c.depth + 1).label("depth"))
+        .where(Folder.id == arvore.c.parent_id)
+    )
+    nomes = db.scalars(select(arvore.c.name).order_by(arvore.c.depth.desc())).all()
+    return "/" + "/".join(nomes)
+
+def _get_file_or_404(db, user, file_id):
+    file = db.get(File, file_id)
+    if not file or file.owner_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Não encontrado")
+    return file
 
 def save_upload(db: Session, user: User, folder_id: int | None, upload: UploadFile) -> File:
 
@@ -144,11 +166,7 @@ def delete_folder(db: Session, user: User, folder_id: int):
 
 def delete_file(db: Session, user: User, file_id: int):
 
-    file = db.get(File, file_id)
-    if not file:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Não encontrado")
-
-    _check_user_permission(db, user, file_id, File)
+    _get_file_or_404(db, user, file_id)
 
     db.delete(file)
     db.commit()
@@ -156,17 +174,56 @@ def delete_file(db: Session, user: User, file_id: int):
 
 def download_file(db: Session, user: User, file_id: int):
 
-
-
-    file = db.get(File, file_id)
-    if not file:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Não encontrado")
-
-    _check_user_permission(db, user, file_id, File)
-
+    file = _get_file_or_404(db, user, file_id)
 
     return FileResponse(
         path = STORAGE_DIR / file.storage_filename,
         filename = file.original_filename,
         media_type = file.content_type,
     )
+
+def metadata_file(file_id: int, user: User, db: Session) -> FileMetadata:
+    file = _get_file_or_404(db, user, file_id)
+    folder_path = _folder_path(db, file.folder_id)
+
+    return FileMetadata(
+        id=file.id,
+        name=file.original_filename,
+        mime_type=file.content_type,
+        size_bytes=file.size_bytes,
+        created_at=file.created_at,
+        folder_path=folder_path,
+    )
+
+def read_file(db: Session, user: User, file_id: int, offset: int, max_read_bytes: int | None = None) -> FileContent:
+
+    file = _get_file_or_404(db, user, file_id)
+
+    metadata = metadata_file(file_id, user, db)
+
+    if max_read_bytes is None:
+        
+        max_read_bytes = settings.default_read_bytes
+
+    max_read_bytes = min(max_read_bytes, settings.max_read_bytes)
+
+    path = STORAGE_DIR / file.storage_filename
+
+    if offset > file.size_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Offset maior do que o tamanho do arquivo")
+
+    with path.open("rb") as f:
+        amostra = f.read(8192)
+        if b"\x00" in amostra:
+            return FileContent (
+                metadata = metadata,
+                content = None,
+                returned_bytes = 0,
+                truncated = False,
+                next_offset = None,
+                offset = offset,
+                total_bytes = file.size_bytes
+            )
+        f.seek(offset)
+        chunk = f.read(max_read_bytes)
+

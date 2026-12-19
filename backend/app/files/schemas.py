@@ -27,3 +27,20 @@ class FolderOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+class FileMetadata(BaseModel):
+    id: int
+    name: str
+    folder_path: str
+    mime_type: str
+    size_bytes: int
+    created_at: datetime
+
+class FileContent(BaseModel):
+    metadata: FileMetadata
+    content: str | None = None
+    offset: int
+    returned_bytes: int
+    total_bytes: int
+    truncated: bool
+    next_offset: int | None
