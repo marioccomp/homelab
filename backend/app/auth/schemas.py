@@ -38,3 +38,11 @@ class UserOut(BaseModel):
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+class FileMetadata(BaseModel):
+    id: int
+    name: str
+    folder_path: str
+    mime_type: str
+    size_bytes: int
+    created_at: datetime

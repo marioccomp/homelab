@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, UploadFile, File as FastAPIFile, HTTPException, status
+from fastapi import APIRouter, Depends, UploadFile, File as FastAPIFile, Query, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.files import service
-from app.files.schemas import FileOut, FolderCreate, FolderOut
+from app.files.schemas import FileOut, FolderCreate, FolderOut, FileMetadata, FileContent
 from app.auth.service import get_current_user
 from app.auth.models import User
 
@@ -39,3 +39,17 @@ def delete_file(file_id: int, db: Session = Depends(get_db), user: User = Depend
 @router.get('/{file_id}/download')
 def download_file(file_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     return service.download_file(db, user, file_id)
+
+@router.get('/{file_id}/metadata', status_code=status.HTTP_200_OK, response_model=FileMetadata)
+def metadata_file(file_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return service.metadata_file(file_id, user, db)
+
+@router.get('/{file_id}/content', status_code=status.HTTP_200_OK, response_model=FileContent)
+def read_file(
+    file_id: int,
+    offset: int = Query(0, ge=0),
+    max_bytes: int | None = Query(None, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return service.read_file(db, user, file_id, offset=offset, max_read_bytes=max_bytes)

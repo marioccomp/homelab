@@ -10,12 +10,52 @@ from typing import TypeVar
 
 from app.config import settings
 from app.files.models import File, Folder
-from app.files.schemas import FileOut, FileMetadata
+from app.files.schemas import FileOut, FileMetadata, FileContent
 
 Model = TypeVar("Model", File, Folder)
 
 STORAGE_DIR = Path(settings.storage_dir)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+def _trim_incomplete_utf8(chunk: bytes) -> bytes:
+    """Se o chunk terminar no meio de um caractere UTF-8, recua até antes dele."""
+    if not chunk:
+        return chunk
+
+    # Nenhum caractere UTF-8 passa de 4 bytes, então só olhamos os últimos 4.
+    max_back = min(4, len(chunk))
+
+    for i in range(1, max_back + 1):
+        byte = chunk[-i]
+
+        # 10xxxxxx = byte de continuação; ainda não é o início do caractere
+        if (byte & 0b11000000) == 0b10000000:
+            continue
+
+        # Achamos o byte inicial da última sequência; vê quantos bytes ela exige
+        if byte < 0x80:                          # 0xxxxxxx -> ASCII
+            expected = 1
+        elif (byte & 0b11100000) == 0b11000000:  # 110xxxxx
+            expected = 2
+        elif (byte & 0b11110000) == 0b11100000:  # 1110xxxx
+            expected = 3
+        elif (byte & 0b11111000) == 0b11110000:  # 11110xxx
+            expected = 4
+        else:
+            # byte inválido como inicial: não é caractere cortado, deixa o
+            # decode(errors="replace") lidar com ele
+            return chunk
+
+        if i < expected:
+            # vieram menos bytes do que o caractere precisa -> recua tudo
+            return chunk[:-i]
+
+        # sequência completa (ou ASCII)
+        return chunk
+
+    # só havia bytes de continuação (ex.: offset veio no meio de um caractere):
+    # não recorta pra não travar; o decode com replace resolve
+    return chunk
 
 def _get_folder_or_404(folder_id: int, db: Session):
     result = db.get(Folder, folder_id)
@@ -166,7 +206,7 @@ def delete_folder(db: Session, user: User, folder_id: int):
 
 def delete_file(db: Session, user: User, file_id: int):
 
-    _get_file_or_404(db, user, file_id)
+    file = _get_file_or_404(db, user, file_id)
 
     db.delete(file)
     db.commit()
@@ -199,19 +239,21 @@ def read_file(db: Session, user: User, file_id: int, offset: int, max_read_bytes
 
     file = _get_file_or_404(db, user, file_id)
 
+    if offset > file.size_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Offset {offset} maior do que o tamanho do arquivo ({file.size_bytes})")
+
+
     metadata = metadata_file(file_id, user, db)
 
     if max_read_bytes is None:
         
         max_read_bytes = settings.default_read_bytes
 
-    max_read_bytes = min(max_read_bytes, settings.max_read_bytes)
+    max_read_bytes = max(4, min(max_read_bytes, settings.max_read_bytes))
 
     path = STORAGE_DIR / file.storage_filename
 
-    if offset > file.size_bytes:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Offset maior do que o tamanho do arquivo")
-
+    
     with path.open("rb") as f:
         amostra = f.read(8192)
         if b"\x00" in amostra:
@@ -226,4 +268,23 @@ def read_file(db: Session, user: User, file_id: int, offset: int, max_read_bytes
             )
         f.seek(offset)
         chunk = f.read(max_read_bytes)
+
+        if offset + len(chunk) < file.size_bytes:
+            chunk = _trim_incomplete_utf8(chunk)
+        
+        content = chunk.decode("utf-8", errors="replace")
+
+        returned_bytes = len(chunk)
+        next_offset = offset + returned_bytes
+        truncated = next_offset < file.size_bytes
+
+        return FileContent(
+            metadata=metadata,
+            content=content,
+            offset=offset,
+            returned_bytes=returned_bytes,
+            total_bytes=file.size_bytes,
+            truncated=truncated,
+            next_offset=next_offset if truncated else None,
+        )
 
