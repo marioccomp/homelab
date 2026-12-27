@@ -48,3 +48,18 @@ class FileContent(BaseModel):
 class SearchResponse(BaseModel):
     results: list[FileMetadata]
     has_more: bool
+
+class StatsBucket(BaseModel):
+    file_count: int
+    total_bytes: int
+
+class TypeStats(StatsBucket):
+    content_type: str
+
+class FolderStats(StatsBucket):
+    folder_path: str
+
+class StatsResponse(BaseModel):
+    total: StatsBucket
+    by_type: list[TypeStats]
+    by_folder: list[FolderStats]

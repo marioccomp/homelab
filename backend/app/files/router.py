@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.files import service
-from app.files.schemas import FileOut, FolderCreate, FolderOut, FileMetadata, FileContent, SearchResponse
+from app.files.schemas import FileOut, FolderCreate, FolderOut, FileMetadata, FileContent, SearchResponse, StatsResponse
 from app.auth.service import get_current_user
 from app.auth.models import User
 
@@ -71,3 +71,11 @@ def search_files(
         content_type=content_type,
         max_results=max_results
     )
+
+@router.get('/stats', response_model=StatsResponse)
+def stats(
+    folder_id: int | None = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return service.get_stats(db, user, folder_id)

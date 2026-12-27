@@ -2,7 +2,7 @@ import uuid
 import shutil
 from pathlib import Path
 from fastapi import UploadFile, HTTPException, status
-from sqlalchemy import select, and_, literal
+from sqlalchemy import select, and_, literal, func
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from app.auth.models import User
@@ -10,12 +10,22 @@ from typing import TypeVar
 
 from app.config import settings
 from app.files.models import File, Folder
-from app.files.schemas import FileOut, FileMetadata, FileContent, SearchResponse
+from app.files.schemas import FileOut, FileMetadata, FileContent, SearchResponse, StatsBucket, StatsResponse, TypeStats, FolderStats
 
 Model = TypeVar("Model", File, Folder)
 
 STORAGE_DIR = Path(settings.storage_dir)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+def _folder_path_cache(db: Session):
+    caminhos: dict[int | None, str] = {}
+
+    def get_path(folder_id: int | None) -> str:
+        if folder_id not in caminhos:
+            caminhos[folder_id] = _folder_path(db, folder_id)
+        return caminhos[folder_id]
+
+    return get_path
 
 def _descendant_folder_ids(db: Session, user: User, folder_id: int) -> list[int]:
     arvore = (
@@ -314,12 +324,9 @@ def search_files(db: Session, user: User, folder_id: int | None, name: str | Non
     if has_more:
         arquivos = arquivos[:max_results]
 
-    caminhos: dict[int | None, str] = {}
+    
+    caminho_da_pasta = _folder_path_cache(db)
 
-    def caminho_da_pasta(folder_id: int | None) -> str:
-        if folder_id not in caminhos:
-            caminhos[folder_id] = _folder_path(db, folder_id)
-        return caminhos[folder_id]
 
     resultados = [
         FileMetadata(
@@ -336,5 +343,62 @@ def search_files(db: Session, user: User, folder_id: int | None, name: str | Non
         results=resultados,
         has_more=has_more
     )
+
+def get_stats(db: Session, user: User, folder_id: int | None = None) -> StatsResponse:
+
+    conditions = [File.owner_id == user.id]
+
+    if folder_id is not None:
+        _get_folder_or_404(folder_id, db)
+        _check_user_permission(db, user, folder_id, Folder)
+        ids = _descendant_folder_ids(db, user, folder_id)
+        conditions.append(File.folder_id.in_(ids))
+
+    total_stmt = select(
+        func.count(File.id).label("file_count"),
+        func.coalesce(func.sum(File.size_bytes), 0).label("total_bytes")).where(*conditions)
+
+    file_count, total_bytes = db.execute(total_stmt).one()
+    total = StatsBucket(file_count=file_count, total_bytes=total_bytes)
+
+
+    type_stmt = (
+    select(
+        File.content_type,
+        func.count(File.id).label("file_count"),
+        func.coalesce(func.sum(File.size_bytes), 0).label("total_bytes"),
+    )
+    .where(*conditions)
+    .group_by(File.content_type)
+    .order_by(func.sum(File.size_bytes).desc())
+    )
+
+    by_type = [
+        TypeStats(content_type=content_type, file_count=file_count, total_bytes=total_bytes)
+        for content_type, file_count, total_bytes in db.execute(type_stmt)
+    ]
+
+    folder_stmt = (
+        select(
+            File.folder_id,
+            func.count(File.id).label("file_count"),
+            func.coalesce(func.sum(File.size_bytes), 0).label("total_bytes"),
+        )
+        .where(*conditions)
+        .group_by(File.folder_id)
+        .order_by(func.sum(File.size_bytes).desc())
+    )
+
+    path_de = _folder_path_cache(db)
+    by_folder = [
+        FolderStats(
+            folder_path=path_de(folder_id),
+            file_count=file_count,
+            total_bytes=total_bytes,
+        )
+        for folder_id, file_count, total_bytes in db.execute(folder_stmt)
+    ]
+
+    return StatsResponse(total=total, by_type=by_type, by_folder=by_folder)
 
     
