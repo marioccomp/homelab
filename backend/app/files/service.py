@@ -10,12 +10,26 @@ from typing import TypeVar
 
 from app.config import settings
 from app.files.models import File, Folder
-from app.files.schemas import FileOut, FileMetadata, FileContent
+from app.files.schemas import FileOut, FileMetadata, FileContent, SearchResponse
 
 Model = TypeVar("Model", File, Folder)
 
 STORAGE_DIR = Path(settings.storage_dir)
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+def _descendant_folder_ids(db: Session, user: User, folder_id: int) -> list[int]:
+    arvore = (
+        select(Folder.id)
+        .where(Folder.id == folder_id, Folder.owner_id == user.id)
+        .cte("arvore_descendentes", recursive=True)
+    )
+    arvore = arvore.union_all(
+        select(Folder.id).where(
+            Folder.parent_id == arvore.c.id,
+            Folder.owner_id == user.id,
+        )
+    )
+    return list(db.scalars(select(arvore.c.id)))
 
 def _trim_incomplete_utf8(chunk: bytes) -> bytes:
     """Se o chunk terminar no meio de um caractere UTF-8, recua até antes dele."""
@@ -65,7 +79,7 @@ def _get_folder_or_404(folder_id: int, db: Session):
 
 def _check_user_permission(db: Session, user: User, model_id, model: type[Model]):
     result = db.get(model, model_id)
-    if result.owner_id != user.id:
+    if result is None or result.owner_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Não encontrado")
 
 def _folder_path(db, folder_id) -> str:
@@ -184,17 +198,9 @@ def delete_folder(db: Session, user: User, folder_id: int):
     _check_user_permission(db, user, folder_id, Folder)
     
 
-    arvore = (
-        select(Folder.id)
-        .where(Folder.id == folder_id)         
-        .cte("arvore", recursive=True)
-    )
-    arvore = arvore.union_all(
-        select(Folder.id)
-        .where(Folder.parent_id == arvore.c.id) 
-    )
-
-    stmt = select(File.storage_filename).where(File.folder_id.in_(select(arvore.c.id)))
+    ids = _descendant_folder_ids(db, user, folder_id)
+    
+    stmt = select(File.storage_filename).where(File.folder_id.in_(ids))
     storage_filenames = db.execute(stmt).scalars().all()
 
     db.delete(folder)
@@ -288,3 +294,47 @@ def read_file(db: Session, user: User, file_id: int, offset: int, max_read_bytes
             next_offset=next_offset if truncated else None,
         )
 
+def search_files(db: Session, user: User, folder_id: int | None, name: str | None, content_type: str | None, max_results: int) -> SearchResponse:
+    stmt = select(File)
+
+    if folder_id is not None:
+        _get_folder_or_404(folder_id, db)
+        _check_user_permission(db, user, folder_id, Folder)
+        ids = _descendant_folder_ids(db, user, folder_id)
+        stmt = stmt.where(File.folder_id.in_(ids))
+    if name is not None:
+        stmt = stmt.where(File.original_filename.icontains(name, autoescape=True))
+    if content_type is not None:
+        stmt = stmt.where(File.content_type.icontains(content_type, autoescape=True))
+    stmt = stmt.where(File.owner_id == user.id).order_by(File.id).limit(max_results + 1)
+
+    arquivos = list(db.scalars(stmt))
+
+    has_more = len(arquivos) > max_results 
+    if has_more:
+        arquivos = arquivos[:max_results]
+
+    caminhos: dict[int | None, str] = {}
+
+    def caminho_da_pasta(folder_id: int | None) -> str:
+        if folder_id not in caminhos:
+            caminhos[folder_id] = _folder_path(db, folder_id)
+        return caminhos[folder_id]
+
+    resultados = [
+        FileMetadata(
+            id=f.id,
+            name=f.original_filename,
+            mime_type=f.content_type,
+            size_bytes=f.size_bytes,
+            created_at=f.created_at,
+            folder_path=caminho_da_pasta(f.folder_id),
+        ) for f in arquivos
+    ]
+
+    return SearchResponse(
+        results=resultados,
+        has_more=has_more
+    )
+
+    

@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.files import service
-from app.files.schemas import FileOut, FolderCreate, FolderOut, FileMetadata, FileContent
+from app.files.schemas import FileOut, FolderCreate, FolderOut, FileMetadata, FileContent, SearchResponse
 from app.auth.service import get_current_user
 from app.auth.models import User
 
@@ -53,3 +53,21 @@ def read_file(
     user: User = Depends(get_current_user),
 ):
     return service.read_file(db, user, file_id, offset=offset, max_read_bytes=max_bytes)
+
+@router.get('/search', response_model=SearchResponse)
+def search_files(
+    folder_id: int | None = Query(None, ge=1),
+    name: str | None = Query(None, min_length=1, max_length=255),
+    content_type: str | None = Query(None, min_length=1),
+    max_results: int = Query(20, ge=1, le=50),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return service.search_files(
+        db,
+        user,
+        folder_id=folder_id,
+        name=name,
+        content_type=content_type,
+        max_results=max_results
+    )

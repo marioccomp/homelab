@@ -44,3 +44,7 @@ class FileContent(BaseModel):
     total_bytes: int
     truncated: bool
     next_offset: int | None
+
+class SearchResponse(BaseModel):
+    results: list[FileMetadata]
+    has_more: bool
