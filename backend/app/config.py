@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     max_read_bytes: int = 32000
     default_read_bytes: int = 8000
 
+    groq_api_key: str
+
     @property
     def database_url(self) -> str:
         return f"postgresql+psycopg2://{self.db_user}:{self.db_password}@{self.db_host}:{self.db_port}/{self.db_name}"
